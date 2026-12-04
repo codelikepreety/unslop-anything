@@ -970,8 +970,10 @@ function containingTagName(text, index) {
   return owner;
 }
 
-// Returns a function that gives the opening tags of the elements still open
-// at `index`, innermost last. Void elements never contain content, and
+// Returns a function that gives the elements still open at `index`,
+// innermost last, as { name, tag } with `tag` the opening tag. The same
+// entry comes back for every position it encloses, so callers may keep
+// what they work out about a tag on it. Void elements never contain content, and
 // self-closing tags do not either. A tag whose ">" is at or after `index`
 // does not count, since `index` is then inside the tag itself.
 // Positions usually come in increasing order (the matches of one rule), so
@@ -1031,7 +1033,7 @@ function enclosingElementTracker(text) {
       if (!next || next.index >= index || !apply(stack, next, index)) break;
       next = null;
     }
-    if (!next || next.index >= index || spent > SCAN_BUDGET) return stack.map((entry) => entry.tag);
+    if (!next || next.index >= index || spent > SCAN_BUDGET) return stack.slice();
     // index is inside the tag at `next`: read the rest up to index on a copy.
     const open = stack.slice();
     const rest = new RegExp(tagRe.source, "g");
@@ -1039,7 +1041,7 @@ function enclosingElementTracker(text) {
     spent += index - next.index;
     let m;
     while (spent <= SCAN_BUDGET && (m = rest.exec(text)) && m.index < index) apply(open, m, index);
-    return open.map((entry) => entry.tag);
+    return open;
   };
 }
 
@@ -3822,13 +3824,15 @@ const rules = [
           // A star-rating input (a button whose handler sets the rating) is
           // an input, not a claim (#403). Any enclosing element may be the
           // input, e.g. a button wrapping the stars in a span.
-          if (enclosingTags(m.index).some(isRatingInputTag)) continue;
+          // A carried tag is read once, however many runs it encloses.
+          if (enclosingTags(m.index).some((entry) => (entry.ratingInput ??= isRatingInputTag(entry.tag)))) continue;
           // A star string sliced or indexed by the rating renders a
-          // data-driven rating; it is not itself a claim.
+          // data-driven rating; it is not itself a claim. Past SCAN_BUDGET
+          // the literal is no longer read and the run counts, but the scan
+          // goes on, so later claims are still found.
           const str = stringAround(m.index, m.index + m[0].length);
           if (str && str.open !== template.open) {
-            if (budget.spent > SCAN_BUDGET) break;
-            template = { open: str.open, result: starTemplate(str) };
+            template = { open: str.open, result: budget.spent <= SCAN_BUDGET && starTemplate(str) };
           }
           if (str && template.result) continue;
         }

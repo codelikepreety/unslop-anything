@@ -204,6 +204,7 @@ const hostile = [
   ["unverified-claim", "js", repeat('"★★★★★" ', 300000)],
   ["unverified-claim", "js", repeat('<a title="★★★★★ ', 300000)],
   ["unverified-claim", "js", repeat("<button onClick={() => setRating(1)}>★★★★★ ", 300000)],
+  ["unverified-claim", "js", '<div data-x="' + repeat("a", 300000) + '">' + repeat("★★★★★ ", 300000)],
 ];
 for (const [ruleId, stack, source] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -356,4 +357,11 @@ test("unverified-claim reads each of many star runs in one file the same as on i
     "<p>'★★★★★ ★★★★★'</p>",
   ].join("\n") + "\n";
   assert.deepStrictEqual(linesFor("unverified-claim", src, "a.tsx"), [2, 6, 8, 10]);
+});
+
+test("unverified-claim still finds later claims once the star template budget is spent (#617)", () => {
+  let src = "";
+  for (let i = 0; i < 1500; i++) src += `const S${i} = "★★★★★";\n`;
+  src += "x".repeat(20000) + "\n<p>10x faster</p>\n";
+  assert.ok(linesFor("unverified-claim", src, "a.tsx").includes(1502));
 });
