@@ -2690,24 +2690,44 @@ const rules = [
       // nothing about the Lucide icons, so those tags are blanked first.
       // An attribute expression holding JSX (children={<Zap ... />}) is
       // kept, since the icons inside it carry their own stroke.
-      let strokes = code;
+      // The tag reads share SCAN_BUDGET, and the blanked ranges are marked
+      // first and applied in one pass, so many tags stay linear (#613).
       const plainSvg = /<(?:svg|g|path|circle|rect|line|polyline|polygon|ellipse|use|image|text|tspan|textPath|symbol|marker|defs|clipPath|mask|pattern)(?=[\s/>])/;
+      const budget = { spent: 0 };
+      let blanked = null;
       for (const m of matches(plainSvg, code)) {
+        if (budget.spent > SCAN_BUDGET) break;
         let kept = [];
         const keep = (open, close) => {
           if (/<[A-Za-z]/.test(code.slice(open, close))) kept.push([open, close]);
         };
         let end = jsxTagEnd(code, m.index + 1, keep);
+        budget.spent += (end === -1 ? code.length : end) - m.index;
         if (end === -1) {
           kept = [];
-          end = tagEnd(code, m.index + 1, keep);
+          end = budgetedTagEnd(code, m.index + 1, budget, keep);
         }
-        if (end === -1) continue;
-        let blank = " ".repeat(end - m.index);
-        for (const [open, close] of kept) {
-          blank = blank.slice(0, open - m.index) + code.slice(open, close) + blank.slice(close - m.index);
+        // No ">" is left in the file, so no later tag closes either.
+        if (end === -1) break;
+        // A later tag overrides an earlier one where they overlap, as when
+        // each tag was blanked in turn: 1 is blanked, 0 is kept.
+        blanked ??= new Uint8Array(code.length);
+        blanked.fill(1, m.index, end);
+        for (const [open, close] of kept) blanked.fill(0, open, close);
+      }
+      let strokes = code;
+      if (blanked) {
+        const parts = [];
+        let last = 0;
+        for (let i = 0; i < code.length; i++) {
+          if (!blanked[i]) continue;
+          let j = i;
+          while (j < code.length && blanked[j]) j++;
+          parts.push(code.slice(last, i), " ".repeat(j - i));
+          last = i = j;
         }
-        strokes = strokes.slice(0, m.index) + blank + strokes.slice(end);
+        parts.push(code.slice(last));
+        strokes = parts.join("");
       }
       if (/(?<![\w-])(?:strokeWidth|stroke-width|absoluteStrokeWidth)(?![\w-])/.test(strokes)) return [];
       const feature = /^(?:Lucide)?(Zap|Rocket|Shield|ShieldCheck|TrendingUp|Target|Award|Layers|Cpu)(?:Icon)?$/;

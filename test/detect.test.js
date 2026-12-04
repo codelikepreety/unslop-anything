@@ -6382,6 +6382,21 @@ test("default-lucide flags a Vue SFC importing from lucide-vue-next", () => {
   assert.deepStrictEqual(scanSource(stroked, "Features.vue").filter((f) => f.rule === "default-lucide"), []);
 });
 
+test("default-lucide blanks every hand-drawn tag in a large icon file and keeps a stroke after an unclosed one", () => {
+  const rulesFor = (src) => scanSource(src, "Icons.tsx").filter((f) => f.rule === "default-lucide");
+  const head = 'import { Zap, Rocket, Shield } from "lucide-react";\n\n';
+  // Thousands of closed tags with their own stroke are all blanked (#613).
+  const paths = Array.from({ length: 3000 }, (_, i) => `    <path d="M${i} 0h4" stroke-width="2" />`).join("\n");
+  const sprite = head + "export const Sprite = () => (\n  <svg strokeWidth={1.5}>\n" + paths + "\n  </svg>\n);\n";
+  assert.deepStrictEqual(rulesFor(sprite).map((f) => f.line), [1]);
+  // A later tag nested in an earlier tag's expression still keeps the icons' stroke.
+  const nested = head + "export const A = () => (\n  <svg strokeWidth={2} />\n);\n" +
+    "export const B = () => <g children={<><Zap strokeWidth={1.5} /><Rocket /><Shield /></>} />;\n";
+  assert.deepStrictEqual(rulesFor(nested), []);
+  // A tag that never closes leaves the stroke after it in place.
+  assert.deepStrictEqual(rulesFor(head + "const a = b <svg c;\nconst d = { strokeWidth: 2 };\n"), []);
+});
+
 test("default-font flags Inter as the only font on a website", () => {
   const linesFor = (src, file) => scanSource(src, file).filter((f) => f.rule === "default-font").map((f) => f.line);
   // The two files from the issue.
