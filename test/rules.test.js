@@ -205,6 +205,9 @@ const hostile = [
   ["unverified-claim", "js", repeat('<a title="★★★★★ ', 300000)],
   ["unverified-claim", "js", repeat("<button onClick={() => setRating(1)}>★★★★★ ", 300000)],
   ["unverified-claim", "js", '<div data-x="' + repeat("a", 300000) + '">' + repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", repeat("<div>★★★★★ ", 600000)],
+  ["unverified-claim", "js", repeat("<div></x>★★★★★ ", 600000)],
+  ["unverified-claim", "js", repeat('"★★★★★".slice(0 ', 600000)],
 ];
 for (const [ruleId, stack, source] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -364,4 +367,20 @@ test("unverified-claim still finds later claims once the star template budget is
   for (let i = 0; i < 1500; i++) src += `const S${i} = "★★★★★";\n`;
   src += "x".repeat(20000) + "\n<p>10x faster</p>\n";
   assert.ok(linesFor("unverified-claim", src, "a.tsx").includes(1502));
+});
+
+test("unverified-claim keeps a directly sliced star literal quiet once the budget is spent (#617)", () => {
+  let src = "";
+  for (let i = 0; i < 1500; i++) src += `const S${i} = "★★★★★";\n`;
+  src += "x".repeat(20000) + "\n<p>{\"★★★★★\".slice(0, rating)}</p>\n<p>{\"★★★★★\".slice(0, 3)}</p>\n";
+  const lines = linesFor("unverified-claim", src, "a.tsx");
+  assert.ok(!lines.includes(1502));
+  assert.ok(lines.includes(1503));
+});
+
+test("unverified-claim reads deeply nested elements around star runs the same (#617)", () => {
+  const deep = "<div>".repeat(3000);
+  assert.deepStrictEqual(linesFor("unverified-claim", `${deep}\n<p>★★★★★</p>\n<p>★★★★★</p>\n`, "a.tsx"), [2, 3]);
+  const input = `<section aria-label="Rate this">${deep}\n<p>★★★★★</p>\n</section>\n<p>★★★★★</p>\n`;
+  assert.deepStrictEqual(linesFor("unverified-claim", input, "a.tsx"), [4]);
 });

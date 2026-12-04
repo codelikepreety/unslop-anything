@@ -970,21 +970,25 @@ function containingTagName(text, index) {
   return owner;
 }
 
-// Returns a function that gives the elements still open at `index`,
-// innermost last, as { name, tag } with `tag` the opening tag. The same
-// entry comes back for every position it encloses, so callers may keep
-// what they work out about a tag on it. Void elements never contain content, and
+// Returns a function that gives the innermost element still open at
+// `index` as { name, tag, parent }, or null when none is: `tag` is the
+// opening tag and `parent` the element around it. Entries are never
+// changed and nothing is copied per call, so the same entry comes back for
+// every position it encloses and callers may keep what they work out about
+// a tag, or about a tag and the ones around it, on it.
+// Void elements never contain content, and
 // self-closing tags do not either. A tag whose ">" is at or after `index`
 // does not count, since `index` is then inside the tag itself.
 // Positions usually come in increasing order (the matches of one rule), so
 // the open elements are carried forward from one call to the next instead
 // of being rebuilt from the start of the file every time (#617). Only the
-// tags after one that `index` sits inside are read again. Past SCAN_BUDGET,
-// the tags read so far are returned.
+// tags after one that `index` sits inside are read again. The walk a closing
+// tag makes up the open elements counts toward the budget too. Past
+// SCAN_BUDGET, the tags read so far are returned.
 function enclosingElementTracker(text) {
   const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
   const tagRe = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])/g;
-  let stack = [];
+  let stack = null;
   let next = null;
   let done = false;
   let last = 0;
@@ -999,24 +1003,26 @@ function enclosingElementTracker(text) {
     }
     return m.end;
   };
-  const apply = (target, m, index) => {
+  // The innermost open element after the tag at match m, given `top`
+  // before it, or undefined when the tag's ">" is not before `index`.
+  const apply = (top, m, index) => {
     const name = m[2];
     if (m[1] === "/") {
-      for (let i = target.length - 1; i >= 0; i--) {
-        if (target[i].name === name) { target.length = i; break; }
+      for (let entry = top; entry; entry = entry.parent) {
+        spent++;
+        if (entry.name === name) return entry.parent;
       }
-      return true;
+      return top;
     }
     const end = opening(m);
-    if (end !== -1 && end >= index) return false;
-    if (end === -1 || voids.has(name.toLowerCase())) return true;
-    if (/\/\s*$/.test(text.slice(m.index + m[0].length, end))) return true;
-    target.push({ name, tag: text.slice(m.index, end + 1) });
-    return true;
+    if (end !== -1 && end >= index) return undefined;
+    if (end === -1 || voids.has(name.toLowerCase())) return top;
+    if (/\/\s*$/.test(text.slice(m.index + m[0].length, end))) return top;
+    return { name, tag: text.slice(m.index, end + 1), parent: top };
   };
   return (index) => {
     if (index < last) {
-      stack = [];
+      stack = null;
       next = null;
       done = false;
       tagRe.lastIndex = 0;
@@ -1030,19 +1036,42 @@ function enclosingElementTracker(text) {
         next = tagRe.exec(text);
         done = !next;
       }
-      if (!next || next.index >= index || !apply(stack, next, index)) break;
+      if (!next || next.index >= index) break;
+      const top = apply(stack, next, index);
+      if (top === undefined) break;
+      stack = top;
       next = null;
     }
-    if (!next || next.index >= index || spent > SCAN_BUDGET) return stack.slice();
-    // index is inside the tag at `next`: read the rest up to index on a copy.
-    const open = stack.slice();
+    if (!next || next.index >= index || spent > SCAN_BUDGET) return stack;
+    // index is inside the tag at `next`: read the rest up to index without
+    // settling it, since a later position may be past that tag's ">".
+    let open = stack;
     const rest = new RegExp(tagRe.source, "g");
     rest.lastIndex = next.index + 1;
     spent += index - next.index;
     let m;
-    while (spent <= SCAN_BUDGET && (m = rest.exec(text)) && m.index < index) apply(open, m, index);
+    while (spent <= SCAN_BUDGET && (m = rest.exec(text)) && m.index < index) {
+      const top = apply(open, m, index);
+      if (top !== undefined) open = top;
+    }
     return open;
   };
+}
+
+// True when the element `entry` (from enclosingElementTracker) or one
+// around it is a rating input. The answer is kept on each entry, so a tag
+// is read once and the elements around it are not walked again for the
+// next position inside them (#617).
+function insideRatingInput(entry) {
+  const path = [];
+  let e = entry;
+  for (; e && e.ratingInside === undefined; e = e.parent) path.push(e);
+  let inside = e ? e.ratingInside : false;
+  for (let i = path.length - 1; i >= 0; i--) {
+    inside = inside || isRatingInputTag(path[i].tag);
+    path[i].ratingInside = inside;
+  }
+  return inside;
 }
 
 // True when an opening tag's own attributes mark it as a rating input
@@ -1124,11 +1153,18 @@ function stringLiteralFinder(code) {
 // stars and stays a claim.
 // `str` is the string literal around the run, from stringLiteralFinder.
 // No declaration match can start before `from` (see starTemplateChecker).
-// The text read is added to budget.spent.
+// The text read for the declaration check is added to budget.spent, and
+// past SCAN_BUDGET that check is skipped: the answer is then false.
 function isStarTemplate(code, str, from, budget, uses) {
   if (!str) return false;
-  // "★★★★★".slice(0, rating): the literal is rendered from data.
-  if (/^\s*\.\s*(?:slice|substring)\s*\([^)]*[A-Za-z]/.test(code.slice(str.close + 1))) return true;
+  // "★★★★★".slice(0, rating): the literal is rendered from data. A letter
+  // must come before the first ")", so the read stops at the first letter
+  // or ")", which is at the latest the next literal's own call. It needs
+  // no budget and runs past it too.
+  const direct = /\s*\.\s*(?:slice|substring)\s*\([^)A-Za-z]*[A-Za-z]/y;
+  direct.lastIndex = str.close + 1;
+  if (direct.test(code)) return true;
+  if (budget.spent > SCAN_BUDGET) return false;
   budget.spent += str.open - from;
   const before = code.slice(from, str.open);
   const decl = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\[[^\]]*|[^;"']*)$/.exec(before)
@@ -3825,14 +3861,15 @@ const rules = [
           // an input, not a claim (#403). Any enclosing element may be the
           // input, e.g. a button wrapping the stars in a span.
           // A carried tag is read once, however many runs it encloses.
-          if (enclosingTags(m.index).some((entry) => (entry.ratingInput ??= isRatingInputTag(entry.tag)))) continue;
+          if (insideRatingInput(enclosingTags(m.index))) continue;
           // A star string sliced or indexed by the rating renders a
           // data-driven rating; it is not itself a claim. Past SCAN_BUDGET
-          // the literal is no longer read and the run counts, but the scan
-          // goes on, so later claims are still found.
+          // only the declaration check stops: a literal sliced directly is
+          // still quiet, any other run counts, and the scan goes on, so
+          // later claims are still found.
           const str = stringAround(m.index, m.index + m[0].length);
           if (str && str.open !== template.open) {
-            template = { open: str.open, result: budget.spent <= SCAN_BUDGET && starTemplate(str) };
+            template = { open: str.open, result: starTemplate(str) };
           }
           if (str && template.result) continue;
         }
