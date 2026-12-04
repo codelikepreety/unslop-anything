@@ -159,6 +159,10 @@ const hostile = [
   ["status-dot", "css", "a {" + repeat("width: 8px; ", 300000) + "}"],
   ["status-dot", "css", repeat("a { width: 8px; ", 300000)],
   ["vague-button", "swift", repeat("Button(", 200000)],
+  ["vague-button", "js", repeat("<button>Submit</button>", 200000)],
+  ["vague-button", "js", repeat("<a>Learn more</a>", 400000)],
+  ["vague-button", "js", repeat("<Pressable><Text>Submit</Text>", 200000)],
+  ["vague-button", "js", repeat("<button ", 300000) + ">Submit<"],
   ["unvirtualized-list", "js", repeat("<ScrollView>", 300000)],
   ["unvirtualized-list", "js", repeat("<ScrollView ", 200000)],
   ["unvirtualized-list", "js", repeat("<ScrollView><ScrollView horizontal>", 200000)],
@@ -207,6 +211,25 @@ for (const [ruleId, stack, source] of hostile) {
     assert.strictEqual(r.status, 0);
   });
 }
+
+test("vague-button still finds the enclosing button or link with many labels in one file (#614)", () => {
+  const src = [
+    "<h1>Submit</h1>",
+    "<button>Submit</button>",
+    "<div><button>Save</button>Submit</div>",
+    "<Pressable><Pressable><Text>Cancel</Text></Pressable><Text>Submit</Text></Pressable>",
+    "<Pressable><Text>Done</Text></Pressable><Text>Tap here</Text>",
+    '<head><link rel="stylesheet" href="a.css"></head><p>Click here</p>',
+    "<button/><span>Submit</span>",
+    "<MyButton onPress={() => go(n > 0)}><Text>Submit</Text></MyButton>",
+    '<a href="/a">Learn more</a>',
+    '<a href="/b" aria-label="About b">Learn more</a>',
+    "<a href=\"/c\">x</a><p>Read more</p>",
+    '<a href="/d"><span>Details</span></a>',
+    '<a href="/e">More<span className="sr-only"> about e</span></a>',
+  ].join("\n") + "\n";
+  assert.deepStrictEqual(linesFor("vague-button", src, "a.tsx"), [2, 4, 8, 9, 12]);
+});
 
 test("hover-scale, transition-all and the fixed rules still answer the same on normal input", () => {
   const rule = (id, src, file) => linesFor(id, src, file);

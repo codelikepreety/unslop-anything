@@ -4198,36 +4198,54 @@ const rules = [
       // Element text counts only inside a button or link, so a "Submit" page
       // heading or a <Text> outside a button stays quiet (issue #501), as the
       // native branches below already do.
-      const buttonTag = /<(a|button|Link|NavLink|RouterLink|router-link|Pressable|Touchable\w*|[A-Za-z][\w.:-]*?(?:button|btn))(?=[\s/>])/gi;
-      for (const m of matches(/>\s*(?:Submit|Click here|Tap here)\s*</i, code)) {
-        const before = code.slice(0, m.index + 1);
-        const opens = [...matches(buttonTag, before)];
-        const enclosed = opens.some((t) => {
-          if (t[1] === "link") return false;
-          const close = tagEnd(code, t.index + t[0].length);
-          if (close === -1 || close > m.index || code[close - 1] === "/") return false;
-          // Still open at the label? Count same-name tags by depth, so a nested
-          // <Pressable>...</Pressable> does not close the outer one. The text
-          // match starts at a ">", which may end a closing tag, so read through it.
-          const name = t[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const segment = code.slice(close + 1, m.index + 1);
-          let depth = 1;
-          for (const tok of matches(new RegExp(`<(/?)${name}(?=[\\s/>])`, "i"), segment)) {
-            if (tok[1]) {
-              if (--depth === 0) return false;
-            } else {
-              const end = tagEnd(segment, tok.index + tok[0].length);
-              if (end !== -1 && segment[end - 1] !== "/") depth++;
+      // The button tags are read once, front to back, with a stack of open elements
+      // per tag name (issue #614). An opening tag counts from its ">", and a closing
+      // tag ends the innermost open one of the same name, so a nested
+      // <Pressable>...</Pressable> does not close the outer one. The text match starts
+      // at a ">", which may end a closing tag, so that tag is read before the label.
+      const budget = { spent: 0 };
+      const labels = [...matches(/>\s*(?:Submit|Click here|Tap here)\s*</i, code)];
+      if (labels.length) {
+        const buttonTag = /<(\/?)(a|button|Link|NavLink|RouterLink|router-link|Pressable|Touchable\w*|[A-Za-z][\w.:-]*?(?:button|btn))(?=[\s/>])/gi;
+        const events = [];
+        let readTo = code.length;
+        for (const t of matches(buttonTag, code)) {
+          if (budget.spent > SCAN_BUDGET) {
+            readTo = t.index;
+            break;
+          }
+          const name = t[2].toLowerCase();
+          if (t[1]) {
+            events.push({ at: t.index + t[0].length, name, open: false });
+            continue;
+          }
+          const close = budgetedTagEnd(code, t.index + t[0].length, budget);
+          if (close === -1 || code[close - 1] === "/") continue;
+          // A <link> is never a button, but it still nests with a <Link>.
+          events.push({ at: close, name, open: true, button: t[2] !== "link" });
+        }
+        events.sort((a, b) => a.at - b.at);
+        const open = new Map();
+        let openButtons = 0;
+        let next = 0;
+        for (const m of labels) {
+          if (m.index >= readTo) break;
+          for (; next < events.length && events[next].at <= m.index; next++) {
+            const e = events[next];
+            const stack = open.get(e.name) ?? open.set(e.name, []).get(e.name);
+            if (e.open) {
+              stack.push(e.button);
+              if (e.button) openButtons++;
+            } else if (stack.length && stack.pop()) {
+              openButtons--;
             }
           }
-          return true;
-        });
-        if (enclosed) hits.push(m.index);
+          if (openButtons > 0) hits.push(m.index);
+        }
       }
       // An <input type="submit|button"> carries its label in value=. The tag is read to
       // its real end, so `onClick={() => go()}` or `disabled={n > 0}` does not cut it, and
       // other attributes' quoted values (`title="type=submit"`) are left out.
-      const budget = { spent: 0 };
       for (const m of matches(/<input\b/i, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index + m[0].length, budget);
@@ -4312,14 +4330,23 @@ const rules = [
       // followed by visually hidden text (Learn more<span className="sr-only">
       // about sync</span>), does not count and is never flagged.
       const vagueLabels = [];
+      // Link tags are read once and followed alongside the labels (issue #614).
+      const linkTags = [...matches(/<(a|button|Link|NavLink|RouterLink|router-link)(?=[\s/>])/gi, code)];
+      let nextLink = 0;
+      let enclosing = null;
+      let enclosingEnd = null;
       for (const m of matches(/>\s*(Learn more|Read more|See more|Details|More)\s*</gi, code)) {
         // The nearest enclosing <a> or <button> opening tag: either the tag
         // whose closing ">" this match starts at, or an outer link/button
         // when the label sits in a nested element.
-        let enclosing = null;
-        for (const t of matches(/<(a|button|Link|NavLink|RouterLink|router-link)(?=[\s/>])/gi, code.slice(0, m.index + 1))) enclosing = t;
+        for (; nextLink < linkTags.length && linkTags[nextLink].index + linkTags[nextLink][0].length <= m.index; nextLink++) {
+          enclosing = linkTags[nextLink];
+          enclosingEnd = null;
+        }
         if (enclosing) {
-          const tagClose = tagEnd(code, enclosing.index + enclosing[0].length);
+          // Read once per tag, however many labels it holds.
+          enclosingEnd ??= tagEnd(code, enclosing.index + enclosing[0].length);
+          const tagClose = enclosingEnd;
           const tag = code.slice(enclosing.index, tagClose === -1 ? undefined : tagClose + 1);
           // A </a> or </button> between the tag and the label means it is
           // not the enclosing element after all.
