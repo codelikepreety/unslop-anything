@@ -7121,3 +7121,23 @@ test("invented-stat reads android:text in Android layout XML, not preview text o
   assert.deepStrictEqual(lines('<TextView android:layout_width="100dp" />\n', "res/layout/a.xml"), []);
   assert.deepStrictEqual(lines('<resources>\n    <string name="uptime">98%</string>\n</resources>\n', "res/values/strings.xml"), []);
 });
+
+test("unvirtualized-list catches a list mapped inside KeyboardAwareScrollView (issue #620)", () => {
+  const lines = (src) => scanSource(src, "List.tsx", { kind: "mobile" }).filter((f) => f.rule === "unvirtualized-list").map((f) => f.line);
+  const rows = "{items.map((i) => <Row key={i.id} />)}";
+  // Both packages export this name, and it is a plain ScrollView underneath.
+  for (const pkg of ["react-native-keyboard-aware-scroll-view", "react-native-keyboard-controller"]) {
+    const src = `import { KeyboardAwareScrollView } from "${pkg}";\n<KeyboardAwareScrollView>${rows}</KeyboardAwareScrollView>\n`;
+    assert.deepStrictEqual(lines(src), [2]);
+  }
+  assert.deepStrictEqual(lines(`<KeyboardAwareScrollView\n  contentContainerStyle={styles.form}\n>\n  ${rows}\n</KeyboardAwareScrollView>\n`), [1]);
+  // Nested either way round, the open and close tags pair up like two ScrollViews do.
+  const nested = (outer, inner) => `<${outer}>\n  <${inner}>\n    ${rows}\n  </${inner}>\n</${outer}>\n`;
+  assert.deepStrictEqual(lines(nested("ScrollView", "KeyboardAwareScrollView")), lines(nested("ScrollView", "ScrollView")));
+  assert.deepStrictEqual(lines(nested("KeyboardAwareScrollView", "ScrollView")), lines(nested("ScrollView", "ScrollView")));
+  assert.deepStrictEqual(lines(`<KeyboardAwareScrollView>\n  <ScrollView horizontal>${rows}</ScrollView>\n</KeyboardAwareScrollView>\n`), []);
+  assert.deepStrictEqual(lines(`<ScrollView>\n  <KeyboardAwareScrollView horizontal>${rows}</KeyboardAwareScrollView>\n</ScrollView>\n`), []);
+  // A horizontal scroller and the already virtualized KeyboardAwareFlatList stay quiet.
+  assert.deepStrictEqual(lines(`<KeyboardAwareScrollView horizontal>${rows}</KeyboardAwareScrollView>\n`), []);
+  assert.deepStrictEqual(lines(`<KeyboardAwareFlatList data={items} renderItem={({ item }) => <Row item={item} />} />\n`), []);
+});

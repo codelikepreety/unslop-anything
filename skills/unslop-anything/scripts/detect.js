@@ -1975,7 +1975,8 @@ function budgetedTagEnd(code, from, budget) {
 }
 
 function ownScrollViewMaps(code, from, budget) {
-  const tag = /(?<![\w.])<(?:Animated\.)?ScrollView\b|<\/(?:Animated\.)?ScrollView>/g;
+  // KeyboardAwareScrollView is a plain ScrollView underneath (issue #620).
+  const tag = /(?<![\w.])<(?:Animated\.)?(?:KeyboardAware)?ScrollView\b|<\/(?:Animated\.)?(?:KeyboardAware)?ScrollView>/g;
   tag.lastIndex = from;
   let depth = 1;
   let skipDepth = 0;
@@ -2651,7 +2652,8 @@ const rules = [
       if (stack === "js" && /ScrollView/.test(code)) {
         const budget = { spent: 0 };
         code = blankLiterals(code, stack);
-        for (const m of matches(/(?<![\w.])<(?:Animated\.)?ScrollView\b/, code)) {
+        // KeyboardAwareScrollView from either keyboard package renders every row too (issue #620).
+        for (const m of matches(/(?<![\w.])<(?:Animated\.)?(?:KeyboardAware)?ScrollView\b/, code)) {
           if (budget.spent > SCAN_BUDGET) break;
           const openEnd = budgetedTagEnd(code, m.index + m[0].length, budget);
           if (openEnd === -1) continue;
