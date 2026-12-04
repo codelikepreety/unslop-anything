@@ -199,6 +199,11 @@ const hostile = [
   ["gradient-text", "kotlin", repeat("TextStyle(brush = g) ", 200000)],
   ["gradient-text", "kotlin", repeat("val g = Brush.linearGradient(", 200000) + repeat("TextStyle(brush = g) ", 100000)],
   ["gradient-text", "kotlin", repeat("val g = Brush.linearGradient() TextStyle(brush = g) ", 200000)],
+  ["unverified-claim", "js", repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", '"' + repeat("★★★★★ ", 300000)],
+  ["unverified-claim", "js", repeat('"★★★★★" ', 300000)],
+  ["unverified-claim", "js", repeat('<a title="★★★★★ ', 300000)],
+  ["unverified-claim", "js", repeat("<button onClick={() => setRating(1)}>★★★★★ ", 300000)],
 ];
 for (const [ruleId, stack, source] of hostile) {
   test(`${ruleId} (${stack}) stays fast on hostile input of ${source.length} characters`, () => {
@@ -335,4 +340,20 @@ test("nested cards after a triple-quoted string with quotes and braces inside ar
   assert.deepStrictEqual(linesFor("nested-cards", kotlin, "A.kt"), [1]);
   assert.deepStrictEqual(linesFor("nested-cards", 'Card { Text("""x"""); Card {} }\n', "A.kt"), [1]);
   assert.deepStrictEqual(linesFor("nested-cards", "var s = '''say '}';''';\nCard(child: Card(child: Text(s)));\n", "a.dart"), [2]);
+});
+
+test("unverified-claim reads each of many star runs in one file the same as on its own (#617)", () => {
+  const src = [
+    "<button onClick={() => setRating(5)}><span>★★★★★</span></button>",
+    "<p>★★★★★</p>",
+    "const STARS = \"★★★★★\";",
+    "<p>{STARS.slice(0, rating)}</p>",
+    "<p>{\"★★★★★\".slice(0, rating)}</p>",
+    "const FIXED = \"★★★★★\";",
+    "<p>{FIXED.slice(0, 3)}</p>",
+    "<a title=\"★★★★★\">★★★★★</a>",
+    "<div aria-label=\"Rate this\"><b>★★★★★</b></div>",
+    "<p>'★★★★★ ★★★★★'</p>",
+  ].join("\n") + "\n";
+  assert.deepStrictEqual(linesFor("unverified-claim", src, "a.tsx"), [2, 6, 8, 10]);
 });
