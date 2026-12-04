@@ -163,6 +163,9 @@ const hostile = [
   ["vague-button", "js", repeat("<a>Learn more</a>", 400000)],
   ["vague-button", "js", repeat("<Pressable><Text>Submit</Text>", 200000)],
   ["vague-button", "js", repeat("<button ", 300000) + ">Submit<"],
+  ["vague-button", "js", "<a>" + repeat("<span>Learn more</span>", 300000) + "</a>"],
+  ["vague-button", "js", "<a>" + repeat('<span class="x">More</span>', 300000) + "</a>"],
+  ["vague-button", "js", "<a>" + repeat("<i>More</i>", 300000)],
   ["unvirtualized-list", "js", repeat("<ScrollView>", 300000)],
   ["unvirtualized-list", "js", repeat("<ScrollView ", 200000)],
   ["unvirtualized-list", "js", repeat("<ScrollView><ScrollView horizontal>", 200000)],
@@ -229,6 +232,12 @@ test("vague-button still finds the enclosing button or link with many labels in 
     '<a href="/e">More<span className="sr-only"> about e</span></a>',
   ].join("\n") + "\n";
   assert.deepStrictEqual(linesFor("vague-button", src, "a.tsx"), [2, 4, 8, 9, 12]);
+  // Many labels in one link share its hidden text, as on main; a label after the link does not.
+  const many = '<a href="/x">\n<span>More</span>\n<span>More<span class="sr-only"> about x</span></span>\n</a>\n<a href="/y">More</a>\n<a href="/z">More</a>\n';
+  assert.deepStrictEqual(linesFor("vague-button", many, "a.tsx"), [5, 6]);
+  // Unclosed button tags later in the file do not hide an earlier submit input.
+  const input = '<input type="submit" value="Submit">\n<h1>Submit</h1>\n' + "<button ".repeat(40000);
+  assert.deepStrictEqual(linesFor("vague-button", input, "a.tsx"), [1]);
 });
 
 test("hover-scale, transition-all and the fixed rules still answer the same on normal input", () => {

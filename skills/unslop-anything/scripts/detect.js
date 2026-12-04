@@ -4203,14 +4203,16 @@ const rules = [
       // tag ends the innermost open one of the same name, so a nested
       // <Pressable>...</Pressable> does not close the outer one. The text match starts
       // at a ">", which may end a closing tag, so that tag is read before the label.
-      const budget = { spent: 0 };
+      // This walk has its own budget, so unclosed tags here cannot stop the
+      // <input> and native branches below.
+      const tagBudget = { spent: 0 };
       const labels = [...matches(/>\s*(?:Submit|Click here|Tap here)\s*</i, code)];
       if (labels.length) {
         const buttonTag = /<(\/?)(a|button|Link|NavLink|RouterLink|router-link|Pressable|Touchable\w*|[A-Za-z][\w.:-]*?(?:button|btn))(?=[\s/>])/gi;
         const events = [];
         let readTo = code.length;
         for (const t of matches(buttonTag, code)) {
-          if (budget.spent > SCAN_BUDGET) {
+          if (tagBudget.spent > SCAN_BUDGET) {
             readTo = t.index;
             break;
           }
@@ -4219,7 +4221,7 @@ const rules = [
             events.push({ at: t.index + t[0].length, name, open: false });
             continue;
           }
-          const close = budgetedTagEnd(code, t.index + t[0].length, budget);
+          const close = budgetedTagEnd(code, t.index + t[0].length, tagBudget);
           if (close === -1 || code[close - 1] === "/") continue;
           // A <link> is never a button, but it still nests with a <Link>.
           events.push({ at: close, name, open: true, button: t[2] !== "link" });
@@ -4246,6 +4248,7 @@ const rules = [
       // An <input type="submit|button"> carries its label in value=. The tag is read to
       // its real end, so `onClick={() => go()}` or `disabled={n > 0}` does not cut it, and
       // other attributes' quoted values (`title="type=submit"`) are left out.
+      const budget = { spent: 0 };
       for (const m of matches(/<input\b/i, code)) {
         if (budget.spent > SCAN_BUDGET) break;
         const end = budgetedTagEnd(code, m.index + m[0].length, budget);
@@ -4330,12 +4333,28 @@ const rules = [
       // followed by visually hidden text (Learn more<span className="sr-only">
       // about sync</span>), does not count and is never flagged.
       const vagueLabels = [];
-      // Link tags are read once and followed alongside the labels (issue #614).
+      // Link tags, closing tags and hidden-text classes are read once and followed
+      // alongside the labels, so many labels in one link do not each re-read it
+      // (issue #614).
       const linkTags = [...matches(/<(a|button|Link|NavLink|RouterLink|router-link)(?=[\s/>])/gi, code)];
+      const closeTags = [...matches(/<\/(?:a|button|Link|NavLink|RouterLink|router-link)\b/i, code)];
+      const fullCloseTags = [...matches(/<\/(?:a|button|Link|NavLink|RouterLink|router-link)\s*>/i, code)];
+      const hiddenText = /(?:class|className)\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)?(?:sr-only|visually-hidden)/y;
+      const hiddenOpen = /(?:class|className)\s*=\s*(["'{])?/y;
+      const classAt = [...matches(/class/, code)].map((c) => c.index);
+      let nextClass = 0;
+      const linkBudget = { spent: 0 };
       let nextLink = 0;
       let enclosing = null;
       let enclosingEnd = null;
+      let enclosingLabelled = false;
+      let nextClose = 0;
+      let lastClose = null;
+      let nextFullClose = 0;
+      let hiddenEnd = -1;
+      let hiddenFrom = -1;
       for (const m of matches(/>\s*(Learn more|Read more|See more|Details|More)\s*</gi, code)) {
+        if (linkBudget.spent > SCAN_BUDGET) break;
         // The nearest enclosing <a> or <button> opening tag: either the tag
         // whose closing ">" this match starts at, or an outer link/button
         // when the label sits in a nested element.
@@ -4343,27 +4362,53 @@ const rules = [
           enclosing = linkTags[nextLink];
           enclosingEnd = null;
         }
-        if (enclosing) {
-          // Read once per tag, however many labels it holds.
-          enclosingEnd ??= tagEnd(code, enclosing.index + enclosing[0].length);
-          const tagClose = enclosingEnd;
-          const tag = code.slice(enclosing.index, tagClose === -1 ? undefined : tagClose + 1);
-          // A </a> or </button> between the tag and the label means it is
-          // not the enclosing element after all.
-          if (/<\/(?:a|button|Link|NavLink|RouterLink|router-link)\b/i.test(code.slice(tagClose === -1 ? m.index : tagClose, m.index))) continue;
-          else if (/[\s:]aria-label\s*=|[\s:]aria-labelledby\s*=/.test(tag)) continue;
-        }
         if (!enclosing) continue;
+        if (enclosingEnd === null) {
+          // Read once per tag, however many labels it holds.
+          enclosingEnd = budgetedTagEnd(code, enclosing.index + enclosing[0].length, linkBudget);
+          const tag = code.slice(enclosing.index, enclosingEnd === -1 ? undefined : enclosingEnd + 1);
+          enclosingLabelled = /[\s:]aria-label\s*=|[\s:]aria-labelledby\s*=/.test(tag);
+        }
+        // A </a> or </button> between the tag and the label means it is
+        // not the enclosing element after all.
+        for (; nextClose < closeTags.length && closeTags[nextClose].index + closeTags[nextClose][0].length <= m.index; nextClose++) {
+          lastClose = closeTags[nextClose];
+        }
+        if (enclosingEnd !== -1 && lastClose && lastClose.index >= enclosingEnd) continue;
+        if (enclosingLabelled) continue;
         // Visually hidden text after the label gives the link its purpose.
-        // Read up to the enclosing link/button's close tag (or the next
-        // close tag when there is none), so hidden text in a following
-        // sibling element does not exempt the link.
+        // Read up to the enclosing link/button's close tag, so hidden text in a
+        // following sibling element does not exempt the link.
         const labelEnd = m.index + m[0].length - 1;
-        const tailEnd = enclosing
-          ? code.slice(labelEnd).search(/<\/(?:a|button|Link|NavLink|RouterLink|router-link)\s*>/i)
-          : code.slice(labelEnd).search(/<\//);
-        const tail = tailEnd === -1 ? code.slice(labelEnd, labelEnd + 200) : code.slice(labelEnd, labelEnd + tailEnd);
-        if (/(?:class|className)\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)?(?:sr-only|visually-hidden)/.test(tail)) continue;
+        while (nextFullClose < fullCloseTags.length && fullCloseTags[nextFullClose].index < labelEnd) nextFullClose++;
+        if (nextFullClose === fullCloseTags.length) {
+          if (/(?:class|className)\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)?(?:sr-only|visually-hidden)/.test(code.slice(labelEnd, labelEnd + 200))) continue;
+        } else {
+          // Every label before one close tag shares the same tail end, so find once
+          // the last place hidden text starts before it. A label is exempt when
+          // that place is after the label.
+          const end = fullCloseTags[nextFullClose].index;
+          if (end !== hiddenEnd) {
+            hiddenEnd = end;
+            hiddenFrom = -1;
+            const text = code.slice(0, end);
+            while (nextClass < classAt.length && classAt[nextClass] < labelEnd) nextClass++;
+            for (let i = nextClass; i < classAt.length && classAt[i] < end; i++) {
+              const x = classAt[i];
+              // Charge what the match reads: up to the closing quote or brace.
+              hiddenOpen.lastIndex = x;
+              const open = hiddenOpen.exec(text);
+              if (!open) continue;
+              const stop = open[1] ? text.indexOf(open[1] === "{" ? "}" : open[1], hiddenOpen.lastIndex) : hiddenOpen.lastIndex;
+              linkBudget.spent += (stop === -1 ? end : stop) - x + 1;
+              if (linkBudget.spent > SCAN_BUDGET) break;
+              hiddenText.lastIndex = x;
+              if (hiddenText.test(text)) hiddenFrom = x;
+            }
+            if (linkBudget.spent > SCAN_BUDGET) break;
+          }
+          if (hiddenFrom >= labelEnd) continue;
+        }
         vagueLabels.push(m.index);
       }
       if (vagueLabels.length >= 2) hits.push(...vagueLabels);
