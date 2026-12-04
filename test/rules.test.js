@@ -180,6 +180,7 @@ const hostile = [
   ["entrance-everywhere", "js", repeat("<a v-motion :initial=x ", 200000)],
   ["entrance-everywhere", "js", repeat("<a data-aos=fade-up ", 400000)],
   ["entrance-everywhere", "js", repeat('<a data-aos="fade-up" ', 400000)],
+  ["entrance-everywhere", "js", "<a x={ /" + repeat(" data-aos=fade-up", 400000)],
   ["entrance-everywhere", "js", "<motion.div title='" + repeat(' :initial="x"', 500000) + "'>"],
   ["entrance-everywhere", "js", repeat("animate-in ", 300000)],
   ["entrance-everywhere", "js", repeat("animate-in\n", 300000)],

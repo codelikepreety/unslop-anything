@@ -6519,6 +6519,11 @@ test("entrance-everywhere flags the same entrance on three or more blocks", () =
   ].join("\n");
   assert.deepStrictEqual(entrances(aos, "index.html"), [1]);
 
+  // Many data-aos inside a title value are read once and do not hide the
+  // real ones after it (#610).
+  const aosInTitle = '<p title="' + " data-aos=fade-up".repeat(5000) + '">x</p>\n' + aos;
+  assert.deepStrictEqual(entrances(aosInTitle, "index.html"), [2]);
+
   // tailwindcss-animate / tw-animate-css entrance classes.
   const tw = [
     '<section className="animate-in fade-in slide-in-from-bottom-4 duration-500">a</section>',

@@ -846,20 +846,29 @@ function exactIoniconSparkleValue(value, isAngularBinding = false) {
 }
 
 function isOwnTagAttribute(text, from, index) {
+  return ownTagAttributeScanner(text, from)(index);
+}
+
+// isOwnTagAttribute for one tag and rising indexes: each call carries on from
+// where the last one stopped, so the tag is read once however many are asked.
+function ownTagAttributeScanner(text, from) {
   let depth = 0;
   let quote = null;
-  for (let i = from; i < index; i++) {
-    const c = text[i];
-    if (quote) {
-      if (c === "\\" && depth > 0) i++;
-      else if (c === quote) quote = null;
-    } else if (c === "/" && depth > 0 && regexInExpression(text, i)) {
-      i = skipRegex(text, i) - 1;
-    } else if ((c === '"' || c === "'" || (depth > 0 && c === "`")) && !(depth > 0 && proseApostrophe(text, i))) quote = c;
-    else if (c === "{") depth++;
-    else if (c === "}" && depth > 0) depth--;
-  }
-  return depth === 0 && quote === null;
+  let i = from;
+  return (index) => {
+    for (; i < index; i++) {
+      const c = text[i];
+      if (quote) {
+        if (c === "\\" && depth > 0) i++;
+        else if (c === quote) quote = null;
+      } else if (c === "/" && depth > 0 && regexInExpression(text, i)) {
+        i = skipRegex(text, i) - 1;
+      } else if ((c === '"' || c === "'" || (depth > 0 && c === "`")) && !(depth > 0 && proseApostrophe(text, i))) quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}" && depth > 0) depth--;
+    }
+    return depth === 0 && quote === null;
+  };
 }
 
 const ARIA_ATTRIBUTE_ENTITIES = new Map(Object.entries({
@@ -3601,12 +3610,18 @@ const rules = [
       // unquoted as HTML allows (data-aos=fade-up). Only a real attribute of
       // its tag counts, not the same text inside another value like title.
       const aos = /(?<![\w-])data-aos\s*=\s*(?:\{\s*(["'`])(?:fade|slide)-[\w-]*\1|(["'`])(?:fade|slide)-[\w-]*\2|(?:fade|slide)-[\w-]*(?=[\s/>]))/;
-      let aosSpent = 0;
+      // Many matches can share one tag (an unclosed one, or a title holding
+      // the text many times), so each tag is read once, not once per match.
+      let aosTag = -1;
+      let ownAttribute;
       for (const m of matches(aos, code)) {
-        if (aosSpent > SCAN_BUDGET) break;
         const start = element(m.index);
-        aosSpent += m.index - start;
-        if (start !== m.index && isOwnTagAttribute(code, start + 1, m.index)) add(m.index);
+        if (start === m.index) continue;
+        if (start !== aosTag) {
+          aosTag = start;
+          ownAttribute = ownTagAttributeScanner(code, start + 1);
+        }
+        if (ownAttribute(m.index)) add(m.index);
       }
       // tailwindcss-animate / tw-animate-css: animate-in with fade-in and
       // slide-in-from-* in one class string. Only unprefixed classes count,
