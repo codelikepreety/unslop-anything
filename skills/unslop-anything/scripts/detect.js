@@ -3249,8 +3249,10 @@ const rules = [
       }
       // Plain CSS (#383): a rule whose animation loops forever on a decorative
       // keyframe name. Spinners and loaders are left alone. Guards do not matter here.
+      // The lookbehind keeps a match from starting mid-rule, so a long line with no
+      // braces is read once instead of once per character (#609).
       for (const sheet of stylesheets(code, stack)) {
-        for (const m of matches(/[^{};]*\{([^{}]*)\}/, sheet.text)) {
+        for (const m of matches(/(?<![^{};])[^{};]*\{([^{}]*)\}/, sheet.text)) {
           const body = m[1];
           const selector = m[0].slice(0, m[0].indexOf("{"));
           if (!hasDecorativeLoop(selector, body)) continue;
@@ -3407,12 +3409,35 @@ const rules = [
         }
         return props.opacity !== undefined && zero(props.opacity) && (offset(props.x) || offset(props.y));
       };
+      // Motion for Vue (motion-v) uses the same components with bound
+      // attributes: :initial="{ ... }" or v-bind:initial="{ ... }" (#629). Only
+      // a real attribute of the tag counts, not the same text in another value.
+      const bound = {
+        initial: /(?<=\s)(?::|v-bind:)initial\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+        exit: /(?<=\s)(?::|v-bind:)exit\s*=\s*(?:"([^"]*)"|'([^']*)')/g,
+      };
+      let motionSpent = 0;
+      const boundAttribute = (start, tag, name) => {
+        for (const b of tag.matchAll(bound[name])) {
+          motionSpent += b.index;
+          if (motionSpent > SCAN_BUDGET) return null;
+          if (isOwnTagAttribute(code, start + 1, start + b.index)) return b[1] ?? b[2];
+        }
+        return undefined;
+      };
       for (const m of matches(/<(?:motion|m)\.\w+\b/, code)) {
         const expressions = [];
-        tagEnd(code, m.index + m[0].length, (a, b) => expressions.push([a, b]));
+        const end = tagEnd(code, m.index + m[0].length, (a, b) => expressions.push([a, b]));
         const initial = expressions.find(([a]) => /(?:^|\s)initial\s*=\s*$/.test(code.slice(m.index, a - 1)));
-        if (!initial || expressions.some(([a]) => /(?:^|\s)exit\s*=\s*$/.test(code.slice(m.index, a - 1)))) continue;
-        if (entranceObject(code.slice(initial[0], initial[1]))) add(m.index);
+        if (initial) {
+          if (!expressions.some(([a]) => /(?:^|\s)exit\s*=\s*$/.test(code.slice(m.index, a - 1))) && entranceObject(code.slice(initial[0], initial[1]))) add(m.index);
+          continue;
+        }
+        if (end === -1 || motionSpent > SCAN_BUDGET) continue;
+        const tag = code.slice(m.index, end);
+        motionSpent += tag.length;
+        const object = boundAttribute(m.index, tag, "initial");
+        if (typeof object === "string" && boundAttribute(m.index, tag, "exit") === undefined && entranceObject(object)) add(m.index);
       }
       // Vue's @vueuse/motion (#587): a v-motion directive whose :initial (or
       // v-bind:initial) object is an entrance as above, or a v-motion-slide-*
@@ -3640,22 +3665,6 @@ const rules = [
         const name = r.prelude.replace(/^@mixin\s+/, "").replace(/\s*\([\s\S]*$/, "").trim();
         if (!mixins.has(name)) mixins.set(name, r.body);
       }
-      // Each element a :focus-visible rule covers, with the conditions it needs.
-      const visibleFor = new Map();
-      for (const r of cssRules) {
-        for (const s of r.parts) {
-          if (!/(?<!:not\():focus-visible/.test(s)) continue;
-          // `:focus-visible`, `*:focus-visible`, `body :focus-visible` and
-          // `:where(:focus-visible)` style every element, `.nav :focus-visible`
-          // only the elements inside `.nav`, `body:focus-visible` only the body.
-          const target = focusTarget(s, true);
-          const key = /^(?:(?:html|body|\*:root) )?\*$/.test(target) ? "*" : target;
-          if (!visibleFor.has(key)) visibleFor.set(key, new Map());
-          visibleFor.get(key).set(r.conditions.join("\n"), r.conditions);
-        }
-      }
-      // A rule inside `@media print` does not cover a removal on screen.
-      const covers = (key, rule) => visibleFor.has(key) && [...visibleFor.get(key).values()].some((conditions) => conditions.every((c) => rule.conditions.includes(c)));
       // Innermost rules do not overlap and come in source order, so the rule
       // around a removal is found by binary search, keeping a long sheet linear.
       const ruleAt = (at) => {
@@ -3669,6 +3678,50 @@ const rules = [
         const r = cssRules[lo - 1];
         return r && at < r.end ? r : undefined;
       };
+      // An outline set again after the removal wins in every state, when it
+      // names a style: `outline: 2px` alone resets the style to none.
+      const restoresOutline = (at, end) => {
+        const tail = code.slice(at + 1, end);
+        const later = /\boutline\s*:\s*([^;]*)/i.exec(tail);
+        if (later && /\b(?:solid|dashed|dotted|double|groove|ridge|inset|outset|auto)\b/i.test(later[1]) && !/^(?:0+(?:\.0*)?|\.0+)(?:[a-z]+)?(?![\w.])|\btransparent\b/i.test(later[1])) return true;
+        const last = (re) => [...tail.matchAll(re)].pop();
+        const style = last(/\boutline-style\s*:\s*([^;]*)/gi);
+        if (!style || !/\b(?:solid|dashed|dotted|double|groove|ridge|inset|outset|auto)\b/i.test(style[1])) return false;
+        const width = last(/\boutline-width\s*:\s*([^;]*)/gi);
+        const zeroWidth = /outline\s*:\s*[0.]|outline-?width/iy;
+        zeroWidth.lastIndex = at;
+        if (width ? /^(?:0+(?:\.0*)?|\.0+)(?:[a-z]+)?(?![\w.])/.test(width[1].trim()) : zeroWidth.test(code)) return false;
+        const color = last(/\boutline-color\s*:\s*([^;]*)/gi);
+        if (color && /\btransparent\b/i.test(color[1])) return false;
+        return true;
+      };
+      // A rule that only removes the outline does not provide a replacement
+      // :focus-visible style for itself or another rule (#618).
+      const unreplacedRemovalRules = new Set();
+      for (const at of removals) {
+        const rule = ruleAt(at);
+        if (!rule) continue;
+        if (rule.parts.every((s) => s.includes(":focus")) && drawsFocusIndicator(rule.body, mixins)) continue;
+        if (restoresOutline(at, rule.end)) continue;
+        unreplacedRemovalRules.add(rule);
+      }
+      // Each element a :focus-visible rule covers, with the conditions it needs.
+      const visibleFor = new Map();
+      for (const r of cssRules) {
+        if (unreplacedRemovalRules.has(r)) continue;
+        for (const s of r.parts) {
+          if (!/(?<!:not\():focus-visible/.test(s)) continue;
+          // `:focus-visible`, `*:focus-visible`, `body :focus-visible` and
+          // `:where(:focus-visible)` style every element, `.nav :focus-visible`
+          // only the elements inside `.nav`, `body:focus-visible` only the body.
+          const target = focusTarget(s, true);
+          const key = /^(?:(?:html|body|\*:root) )?\*$/.test(target) ? "*" : target;
+          if (!visibleFor.has(key)) visibleFor.set(key, new Map());
+          visibleFor.get(key).set(r.conditions.join("\n"), r.conditions);
+        }
+      }
+      // A rule inside `@media print` does not cover a removal on screen.
+      const covers = (key, rule) => visibleFor.has(key) && [...visibleFor.get(key).values()].some((conditions) => conditions.every((c) => rule.conditions.includes(c)));
       const fileHasFocusVisible = /focus-visible/.test(code);
       for (const at of removals) {
         const rule = ruleAt(at);
@@ -3680,12 +3733,9 @@ const rules = [
         // may a mixin it applies (`@include`, `@apply`, a Less `.ring()`). In a
         // rule for the resting state they are only the element's look.
         if (rule.parts.every((s) => s.includes(":focus")) && drawsFocusIndicator(rule.body, mixins)) continue;
-        // An outline set again after the removal wins in every state, when it
-        // names a style: `outline: 2px` alone resets the style to none.
-        const later = /\boutline\s*:\s*([^;]*)/i.exec(code.slice(at + 1, rule.end));
-        if (later && /\b(?:solid|dashed|dotted|double|groove|ridge|inset|outset|auto)\b/i.test(later[1]) && !/^(?:0+(?:\.0*)?|\.0+)(?:[a-z]+)?(?![\w.])|\btransparent\b/i.test(later[1])) continue;
-        // Each selector of a list needs its own replacement.
-        if (covers("*", rule) || rule.parts.every((s) => s.includes(":focus-visible") || covers(focusTarget(s), rule))) continue;
+        if (restoresOutline(at, rule.end)) continue;
+        // Each selector of a list needs its own replacement; only `:not(:focus-visible)` exempts itself (#618).
+        if (covers("*", rule) || rule.parts.every((s) => /:not\((?:[^)]*,)?\s*:focus-visible\s*(?:,[^)]*)?\)/.test(s) || covers(focusTarget(s), rule))) continue;
         hits.push(at);
       }
       return hits;
