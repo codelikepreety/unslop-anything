@@ -1186,7 +1186,7 @@ function isStarTemplate(code, str, from, budget, uses) {
   // right after a closing quote either way, so \b reads the same.
   let use = uses.get(name);
   if (!use || (use.at !== -1 && use.at <= str.close)) {
-    const re = new RegExp(`\\b${name}\\s*(?:\\.\\s*(?:slice|substring)\\s*\\([^)]*[A-Za-z]|\\[\\s*[A-Za-z_$])`, "g");
+    const re = new RegExp(`\\b${name}\\s*(?:\\.\\s*(?:slice|substring)\\s*\\([^)A-Za-z]*[A-Za-z]|\\[\\s*[A-Za-z_$])`, "g");
     re.lastIndex = str.close + 1;
     const m = re.exec(code);
     budget.spent += (m ? m.index : code.length) - str.close;
