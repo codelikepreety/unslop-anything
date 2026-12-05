@@ -2346,6 +2346,13 @@ function blankLiterals(code, stack, closedOnly = false) {
   return masked.join("");
 }
 
+function tailwindSlopStops(scope, stack) {
+  if (/\b(?:from|via|to)-(?:purple|violet|indigo|fuchsia|pink)-\d{2,3}\b/.test(scope)) return true;
+  // Arbitrary stops carry the color itself: from-[#7c3aed], from-[rgb(...)], from-[hsl(...)].
+  const arbitrary = [...scope.matchAll(/\b(?:from|via|to)-\[([^\]]+)\]/g)].map((s) => s[1].replace(/_/g, " ")).join(" ");
+  return [...hexColors(arbitrary, stack), ...cssFunctionColors(arbitrary)].some(isSlopHue);
+}
+
 function ownerTagName(code, index) {
   const from = Math.max(0, index - 2000);
   return containingTagName(code.slice(from, index + 4000), index - from);
@@ -2393,9 +2400,12 @@ const rules = [
         twCalls ??= tailwindCallScopes(code);
         const call = callHolding(twCalls, m.index, twState);
         if (call) scope = code.slice(call[0], call[1]);
-        // Arbitrary stops carry the color itself: from-[#7c3aed], from-[rgb(...)], from-[hsl(...)].
-        const arbitrary = [...scope.matchAll(/\b(?:from|via|to)-\[([^\]]+)\]/g)].map((s) => s[1].replace(/_/g, " ")).join(" ");
-        if (/\b(?:from|via|to)-(?:purple|violet|indigo|fuchsia|pink)-\d{2,3}\b/.test(scope) || [...hexColors(arbitrary, stack), ...cssFunctionColors(arbitrary)].some(isSlopHue)) hits.push(m.index);
+        if (tailwindSlopStops(scope, stack)) hits.push(m.index);
+      }
+      // The same classes in a stylesheet's @apply, or in a <style> block (issue #707).
+      // Only one declaration is read: up to ; or } or the end of the line.
+      for (const m of matches(/@apply\b[^;}\n]*/, code)) {
+        if (/\bbg-(?:(?:gradient|linear)-|(?:radial|conic)(?=[-/!\s]|$))/.test(m[0]) && tailwindSlopStops(m[0], stack)) hits.push(m.index);
       }
       return hits;
     },
