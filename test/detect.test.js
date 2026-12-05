@@ -3579,6 +3579,35 @@ test("unverified-claim flags speed and quality claims written as a percent (issu
   }
 });
 
+test("unverified-claim flags a percent range before a speed or quality claim (issue #778)", () => {
+  const lines = (src) =>
+    scanSource(src, "Hero.tsx", { kind: "web" }).filter((f) => f.rule === "unverified-claim").map((f) => f.line);
+
+  for (const src of [
+    "<p>Builds are 5-40% faster than before</p>\n",
+    "<p>10 - 20% cheaper than the big clouds</p>\n",
+    "<p>Up to 5-40% faster</p>\n",
+    "<p>1.5-3% better accuracy</p>\n",
+    "<p>Teams are 10-25% more productive</p>\n",
+    "<p>Builds are 5–40% faster than before</p>\n",
+  ]) {
+    assert.deepStrictEqual(lines(src), [1], src);
+  }
+
+  for (const src of [
+    "<p>-40% faster</p>\n",
+    "<p>-0.5% faster</p>\n",
+    "<p>Up to -40% cheaper</p>\n",
+    "<p>0% faster</p>\n",
+    "<p>50% off</p>\n",
+    "<p>Get 10-20% off this week</p>\n",
+    "<p>v1.2-3% faster</p>\n",
+    "<p>5-40 faster builds</p>\n",
+  ]) {
+    assert.deepStrictEqual(lines(src), [], src);
+  }
+});
+
 test("the installer --help flag prints usage and installs nothing", () => {
   const fs = require("fs");
   const os = require("os");
