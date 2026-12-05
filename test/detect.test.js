@@ -1599,6 +1599,8 @@ test("slop-gradient reads Tailwind gradients inside @apply (issue #707)", () => 
   assert.deepStrictEqual(lines(".hero { @apply from-purple-600 to-pink-500; }\n"), []);
   assert.deepStrictEqual(lines(".a { @apply bg-gradient-to-r; }\n.b { @apply from-purple-600 to-pink-500; }\n"), []);
   assert.deepStrictEqual(lines(".hero { @apply bg-radialish from-purple-600 to-pink-500; }\n"), []);
+  // In a web file only <style> blocks are CSS: @apply in markup is not read.
+  assert.deepStrictEqual(lines('<template><div title="@apply bg-linear-to-r" class="from-purple-600 to-pink-500" /></template>\n', "Hero.vue"), []);
   // A logo, icon or brand stylesheet keeps its gradient.
   assert.deepStrictEqual(lines(`${style}\n`, "AppLogo.css"), []);
 });

@@ -2403,9 +2403,11 @@ const rules = [
         if (tailwindSlopStops(scope, stack)) hits.push(m.index);
       }
       // The same classes in a stylesheet's @apply, or in a <style> block (issue #707).
-      // Only one declaration is read: up to ; or } or the end of the line.
-      for (const m of matches(/@apply\b[^;}\n]*/, code)) {
-        if (/\bbg-(?:(?:gradient|linear)-|(?:radial|conic)(?=[-/!\s]|$))/.test(m[0]) && tailwindSlopStops(m[0], stack)) hits.push(m.index);
+      // Only CSS is read (markup text and attributes are not), and only one declaration: up to ; or } or the line end.
+      for (const sheet of stylesheets(code, stack)) {
+        for (const m of matches(/@apply\b[^;}\n]*/, sheet.text)) {
+          if (/\bbg-(?:(?:gradient|linear)-|(?:radial|conic)(?=[-/!\s]|$))/.test(m[0]) && tailwindSlopStops(m[0], stack)) hits.push(sheet.offset + m.index);
+        }
       }
       return hits;
     },
