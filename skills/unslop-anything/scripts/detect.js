@@ -4392,24 +4392,9 @@ const rules = [
       const hits = [];
       const calls = tailwindCallScopes(code);
       const callState = { next: 0 };
-      // Tailwind's `outline-0` sets `outline-width: 0px`, which hides the ring
-      // like `outline-none` does (#283).
-      for (const m of matches(/["'`][^"'`\n]*\b(?:focus:)?outline-(?:none|hidden|0)\b[^"'`\n]*["'`]/, code)) {
-        // Focus styles often sit in another string of the same cn(...) call,
-        // but a replacement on a different element is not one (#398).
-        let around = m[0];
-        // No distance cap: a long cn(...) call may start far before the matched string. A call closed before
-        // the match is a separate call, so the end check keeps its classes out (#615).
-        const call = callHolding(calls, m.index, callState);
-        if (call) around = code.slice(call[0], call[1]);
-        if (around === m[0]) {
-          const lt = code.lastIndexOf("<", m.index);
-          const name = lt === -1 ? null : /^<[A-Za-z][\w:.-]*/.exec(code.slice(lt, lt + 80));
-          const close = name ? tagEnd(code, lt + name[0].length) : -1;
-          around = close > m.index
-            ? code.slice(lt, close + 1)
-            : code.slice(Math.max(0, m.index - 400), m.index + m[0].length + 400);
-        }
+      // Whether `around` (the text a removal is judged by) still has a focus style once every removal token in it
+      // is stripped. It does not depend on which string of `around` matched, so it is kept per call and per tag.
+      const keepsFocusStyle = (around) => {
         // The removal token itself, with any variants (`focus:outline-none`,
         // Tailwind v4's `focus-visible:outline-hidden`), must not count as the
         // replacement focus style it is missing.
@@ -4419,8 +4404,42 @@ const rules = [
         // replacement focus style either (#398). Variants may stack before
         // the focus variant (`sm:focus:ring-0`), so those are stripped too.
         const withoutRemovals = withoutMatch.replace(/(?<![\w:-])(?:[\w-]+:)*(?:focus|focus-visible):(?:ring-(?:0|transparent)|shadow-none|border-(?:transparent|0)|outline-0)\b/g, "");
-        if (/\b(?:focus|focus-visible|focus-within|group-focus-visible|peer-focus-visible):|data-\[(?:highlighted|selected|focus|focused)|aria-selected:|data-\[state=/.test(withoutRemovals)) continue;
-        hits.push(m.index);
+        return /\b(?:focus|focus-visible|focus-within|group-focus-visible|peer-focus-visible):|data-\[(?:highlighted|selected|focus|focused)|aria-selected:|data-\[state=/.test(withoutRemovals);
+      };
+      // The last `<` before the match, walked forward as the matches ascend, and the tag it opens. A long call
+      // or tag holding many matched strings is read once, not once per string (#738).
+      let lt = -1;
+      let nextLt = code.indexOf("<");
+      let tag = null;
+      // Tailwind's `outline-0` sets `outline-width: 0px`, which hides the ring
+      // like `outline-none` does (#283).
+      for (const m of matches(/["'`][^"'`\n]*\b(?:focus:)?outline-(?:none|hidden|0)\b[^"'`\n]*["'`]/, code)) {
+        // Focus styles often sit in another string of the same cn(...) call,
+        // but a replacement on a different element is not one (#398).
+        // No distance cap: a long cn(...) call may start far before the matched string. A call closed before
+        // the match is a separate call, so the end check keeps its classes out (#615).
+        const call = callHolding(calls, m.index, callState);
+        let kept;
+        if (call) {
+          if (call[2] === undefined) call[2] = keepsFocusStyle(code.slice(call[0], call[1]));
+          kept = call[2];
+        } else {
+          while (nextLt !== -1 && nextLt < m.index) {
+            lt = nextLt;
+            nextLt = code.indexOf("<", lt + 1);
+          }
+          if (!tag || tag.at !== lt) {
+            const name = lt === -1 ? null : /^<[A-Za-z][\w:.-]*/.exec(code.slice(lt, lt + 80));
+            tag = { at: lt, close: name ? tagEnd(code, lt + name[0].length) : -1, kept: undefined };
+          }
+          if (tag.close > m.index) {
+            if (tag.kept === undefined) tag.kept = keepsFocusStyle(code.slice(lt, tag.close + 1));
+            kept = tag.kept;
+          } else {
+            kept = keepsFocusStyle(code.slice(Math.max(0, m.index - 400), m.index + m[0].length + 400));
+          }
+        }
+        if (!kept) hits.push(m.index);
       }
       const removals = [];
       // `0\b` alone also matches the 0 of a decimal width (`outline: 0.125rem solid`,

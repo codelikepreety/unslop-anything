@@ -8902,3 +8902,21 @@ test("status-dot ignores Tailwind spinners (animate-spin), which are loading ind
   assert.strictEqual(dots(arbitrary), 0);
   assert.strictEqual(dots(dot), 1);
 });
+
+test("focus-removed reads a long cn() call or tag once and keeps each verdict (issue #738)", () => {
+  const lines = (src, file = "Button.tsx") => scanSource(src, file, { kind: "web" })
+    .filter((f) => f.rule === "focus-removed").map((f) => f.line);
+  // Every string of one call shares its call's verdict, whatever string matched.
+  assert.deepStrictEqual(lines('const c = cn(\n"outline-none",\n"focus:outline-none",\n"focus-visible:ring-2");\n'), []);
+  assert.deepStrictEqual(lines('const c = cn(\n"outline-none",\n"focus:outline-none",\n"focus:ring-0");\n'), [2, 3]);
+  // A second call is judged by its own text, not the first call's kept answer.
+  assert.deepStrictEqual(lines('const a = cn("outline-none", "focus:ring-2");\nconst b = cn("outline-none");\n'), [2]);
+  assert.deepStrictEqual(lines('const a = cn("outline-none");\nconst b = cn("outline-none", "focus:ring-2");\n'), [1]);
+  // The same holds for the strings of one tag, and for the next tag.
+  assert.deepStrictEqual(lines('<input\nclassName="outline-none"\ndata-a="focus:outline-none"\ndata-b="focus-visible:ring-2" />\n'), []);
+  assert.deepStrictEqual(lines('<input\nclassName="outline-none"\ndata-a="focus:outline-none" />\n<input data-b="focus-visible:ring-2" />\n'), [2, 3]);
+  assert.deepStrictEqual(lines('<input className="outline-none focus-visible:ring-2" />\n<input className="outline-none" />\n'), [2]);
+  // Outside a call and a closed tag, each string keeps its own nearby window.
+  const far = " ".repeat(500);
+  assert.deepStrictEqual(lines(`const a = "outline-none";${far}const b = "outline-none";\nconst c = "focus-visible:ring-2";\n`), [1]);
+});
