@@ -1271,7 +1271,7 @@ function* matches(re, text) {
 function stylesheets(code, stack) {
   if (stack === "css") return [{ text: code, offset: 0 }];
   if (stack !== "web") return [];
-  return [...matches(/<style\b[^>]*>([\s\S]*?)<\/style>/i, code)].map((m) => ({
+  return [...matches(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/i, code)].map((m) => ({
     text: m[1],
     offset: m.index + m[0].indexOf(">") + 1,
   }));

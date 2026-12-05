@@ -1593,6 +1593,9 @@ test("slop-gradient reads Tailwind gradients inside @apply (issue #707)", () => 
   assert.deepStrictEqual(lines(`<template><div class="hero" /></template>\n<style>\n${style}\n</style>\n`, "Hero.vue"), [3]);
   assert.deepStrictEqual(lines(`<div class="hero" />\n<style>\n${style}\n</style>\n`, "Hero.svelte"), [3]);
   assert.deepStrictEqual(lines(`---\n---\n<div class="hero" />\n<style>\n${style}\n</style>\n`, "Hero.astro"), [5]);
+  // A closing tag may have whitespace before ">".
+  assert.deepStrictEqual(lines("<template><div /></template>\n<style>.a { @apply bg-linear-to-r from-purple-600; }</style >\n", "Hero.vue"), [2]);
+  assert.deepStrictEqual(lines(`<div class="hero" />\n<style>\n${style}\n</style\n>\n`, "Hero.svelte"), [3]);
   // Near misses: brand-free stops, a flat color, stops with no gradient class, or the class in another @apply.
   assert.deepStrictEqual(lines(".hero { @apply bg-gradient-to-r from-sky-500 to-emerald-500; }\n"), []);
   assert.deepStrictEqual(lines(".hero { @apply bg-purple-600; }\n"), []);
