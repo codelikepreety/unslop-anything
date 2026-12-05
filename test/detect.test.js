@@ -3588,6 +3588,7 @@ test("unverified-claim flags a percent range before a speed or quality claim (is
     "<p>10 - 20% cheaper than the big clouds</p>\n",
     "<p>Up to 5-40% faster</p>\n",
     "<p>1.5-3% better accuracy</p>\n",
+    "<p>.5-1% faster</p>\n",
     "<p>Teams are 10-25% more productive</p>\n",
     "<p>Builds are 5–40% faster than before</p>\n",
   ]) {
