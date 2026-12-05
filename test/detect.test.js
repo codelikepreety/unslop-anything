@@ -3604,6 +3604,7 @@ test("unverified-claim flags a percent range before a speed or quality claim (is
     "<p>Get 10-20% off this week</p>\n",
     "<p>v1.2-3% faster</p>\n",
     "<p>5-40 faster builds</p>\n",
+    "<p>Latency went from 5\n-40% faster is not what we saw</p>\n",
   ]) {
     assert.deepStrictEqual(lines(src), [], src);
   }
